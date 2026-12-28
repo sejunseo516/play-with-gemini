@@ -1,0 +1,1475 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>어린이 엑스레이 놀이</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- MediaPipe Hands -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+  <!-- Google Fonts: Jua & Noto Sans KR for friendly, legible Korean UI -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Jua&family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet" />
+
+  <style>
+    :root {
+      --xray-bg: #040b14;
+      --xray-cyan: #38bdf8;
+      --xray-glow: #7dd3fc;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      background-color: var(--xray-bg);
+      font-family: 'Noto Sans KR', sans-serif;
+      color: #f0f9ff;
+      touch-action: manipulation;
+    }
+
+    .font-friendly {
+      font-family: 'Jua', 'Noto Sans KR', sans-serif;
+    }
+
+    /* Fullscreen Canvas */
+    #xrayCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+    }
+
+    /* Subtle CRT / Medical Monitor Scanline Overlay */
+    .monitor-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 2;
+      pointer-events: none;
+      background:
+        linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 15, 30, 0.14) 50%),
+        radial-gradient(circle at center, transparent 58%, rgba(2, 6, 16, 0.72) 100%);
+      background-size: 100% 4px, 100% 100%;
+    }
+
+    /* Corner Viewfinder Brackets */
+    .corner-bracket {
+      position: absolute;
+      width: 34px;
+      height: 34px;
+      border-color: rgba(56, 189, 248, 0.55);
+      pointer-events: none;
+      z-index: 3;
+    }
+    .corner-tl { top: 18px; left: 18px; border-top: 3px solid; border-left: 3px solid; border-top-left-radius: 10px; }
+    .corner-tr { top: 18px; right: 18px; border-top: 3px solid; border-right: 3px solid; border-top-right-radius: 10px; }
+    .corner-bl { bottom: 18px; left: 18px; border-bottom: 3px solid; border-left: 3px solid; border-bottom-left-radius: 10px; }
+    .corner-br { bottom: 18px; right: 18px; border-bottom: 3px solid; border-right: 3px solid; border-bottom-right-radius: 10px; }
+
+    /* Camera Flash Animation */
+    #flashOverlay {
+      position: absolute;
+      inset: 0;
+      background: #ffffff;
+      opacity: 0;
+      pointer-events: none;
+      z-index: 40;
+      transition: opacity 0.45s ease-out;
+    }
+    #flashOverlay.flash-active {
+      opacity: 0.95;
+      transition: none;
+    }
+
+    /* Tactile Kid-Friendly Buttons */
+    .kid-btn {
+      transition: transform 0.14s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.14s ease, background-color 0.2s ease;
+    }
+    .kid-btn:active {
+      transform: scale(0.93);
+    }
+
+    /* Floating pulse for empty hand guide */
+    @keyframes floatPulse {
+      0%, 100% { transform: translateY(0px) scale(1); opacity: 0.72; }
+      50% { transform: translateY(-6px) scale(1.03); opacity: 1; }
+    }
+    .animate-float-pulse {
+      animation: floatPulse 2.6s ease-in-out infinite;
+    }
+
+    /* Custom Range Slider */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 8px;
+      border-radius: 999px;
+      background: rgba(56, 189, 248, 0.25);
+      outline: none;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background: #38bdf8;
+      border: 2px solid #e0f2fe;
+      cursor: pointer;
+      box-shadow: 0 0 10px rgba(56, 189, 248, 0.7);
+    }
+
+    /* Custom Toggle Switch */
+    .toggle-track {
+      width: 48px;
+      height: 26px;
+      border-radius: 999px;
+      background: rgba(148, 163, 184, 0.3);
+      position: relative;
+      transition: background-color 0.2s ease;
+      cursor: pointer;
+    }
+    .toggle-track.active {
+      background: #0ea5e9;
+    }
+    .toggle-thumb {
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      background: #ffffff;
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
+      box-shadow: 0 2px 4px rgba(0, 0, 0, 0.3);
+    }
+    .toggle-track.active .toggle-thumb {
+      transform: translateX(22px);
+    }
+  </style>
+</head>
+<body>
+  <!-- Hidden video element for getUserMedia -->
+  <video id="cameraVideo" playsinline autoplay muted class="hidden"></video>
+
+  <!-- Main Interactive X-Ray Canvas -->
+  <canvas id="xrayCanvas"></canvas>
+
+  <!-- Medical Monitor Vignette & Scanlines -->
+  <div class="monitor-overlay"></div>
+  <div class="corner-bracket corner-tl"></div>
+  <div class="corner-bracket corner-tr"></div>
+  <div class="corner-bracket corner-bl"></div>
+  <div class="corner-bracket corner-br"></div>
+
+  <!-- Camera Shutter Flash Overlay -->
+  <div id="flashOverlay"></div>
+
+  <!-- ==================== 1. WELCOME / START OVERLAY ==================== -->
+  <div id="startOverlay" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#040b14]/95 backdrop-blur-md">
+    <div class="w-full max-w-md rounded-3xl border border-sky-400/30 bg-slate-900/90 p-6 sm:p-8 text-center shadow-[0_0_50px_rgba(14,165,233,0.22)]">
+      <!-- Friendly X-Ray Hand Icon -->
+      <div class="mx-auto mb-5 flex h-24 w-24 items-center justify-center rounded-3xl bg-sky-500/15 border border-sky-400/40 shadow-[0_0_25px_rgba(56,189,248,0.28)]">
+        <svg class="w-14 h-14 text-sky-300" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M22 34V16a3 3 0 0 1 6 0v14" />
+          <path d="M28 30V12a3 3 0 0 1 6 0v18" />
+          <path d="M34 30V15a3 3 0 0 1 6 0v17" />
+          <path d="M40 32V21a3 3 0 0 1 6 0v17c0 9-5.5 16-15 16h-2c-7.5 0-12.5-4.5-15.5-11l-4-8.5a3 3 0 0 1 5.2-3l4.3 5.5" />
+          <!-- Mini inner bone hints -->
+          <line x1="25" y1="18" x2="25" y2="27" stroke="#bae6fd" stroke-width="2" />
+          <line x1="31" y1="14" x2="31" y2="26" stroke="#bae6fd" stroke-width="2" />
+          <line x1="37" y1="17" x2="37" y2="27" stroke="#bae6fd" stroke-width="2" />
+          <line x1="43" y1="23" x2="43" y2="31" stroke="#bae6fd" stroke-width="2" />
+        </svg>
+      </div>
+
+      <h1 class="font-friendly text-3xl sm:text-4xl text-sky-200 tracking-wide mb-2">
+        어린이 엑스레이 놀이
+      </h1>
+      <p class="text-sm sm:text-base text-sky-100/80 leading-relaxed mb-6">
+        검은 판 위에 손을 올려두면<br />
+        신기한 <span class="text-sky-300 font-bold">손뼈</span>가 뿅! 하고 나타나요.
+      </p>
+
+      <div class="space-y-3">
+        <button id="btnStartCamera" class="kid-btn w-full py-4 px-6 rounded-2xl bg-gradient-to-r from-sky-500 to-cyan-400 text-slate-950 font-friendly text-xl sm:text-2xl shadow-[0_6px_20px_rgba(56,189,248,0.4)] hover:brightness-110 flex items-center justify-center gap-2.5">
+          <svg class="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.4">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
+            <circle cx="12" cy="13" r="3" />
+          </svg>
+          엑스레이 켜기
+        </button>
+
+        <button id="btnStartDemo" class="kid-btn w-full py-3.5 px-6 rounded-2xl bg-slate-800/90 border border-sky-400/35 text-sky-200 font-bold text-base sm:text-lg hover:bg-slate-700/90 flex items-center justify-center gap-2">
+          <svg class="w-5 h-5 text-sky-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
+            <path stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+          </svg>
+          카메라 없이 미리보기 (데모)
+        </button>
+      </div>
+
+      <p class="mt-5 text-xs text-slate-400 leading-relaxed">
+        💡 태블릿 거치대 사용 시 우측 상단 <span class="text-sky-300">톱니바퀴(설정)</span>에서<br />
+        화면 180° 회전, 좌우 반전, 밝기를 맞출 수 있어요.
+      </p>
+    </div>
+  </div>
+
+  <!-- ==================== 2. TOP HUD (STATUS & TEACHER SETTINGS) ==================== -->
+  <div id="topHud" class="fixed top-0 left-0 right-0 z-20 p-3 sm:p-5 flex items-start justify-between pointer-events-none hidden">
+    <!-- Left Status Pill -->
+    <div class="pointer-events-auto flex flex-col gap-2">
+      <div class="flex items-center gap-2 rounded-2xl bg-slate-900/75 border border-sky-400/30 px-3.5 py-2 backdrop-blur-md shadow-lg">
+        <span id="statusDot" class="h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
+        <span id="statusLabel" class="font-friendly text-sm sm:text-base text-sky-100 tracking-wide">X-RAY 관찰 중</span>
+      </div>
+      <!-- Demo Mode Indicator -->
+      <div id="demoBadge" class="hidden items-center gap-1.5 rounded-xl bg-amber-500/20 border border-amber-400/40 px-3 py-1 text-xs font-bold text-amber-200 backdrop-blur-md">
+        <span>✨ 데모 손 체험 중</span>
+      </div>
+    </div>
+
+    <!-- Center Hospital Mode Banner -->
+    <div id="hospitalBanner" class="hidden pointer-events-auto max-w-md mx-2 rounded-2xl bg-orange-500/20 border border-orange-400/50 px-4 py-2.5 backdrop-blur-md shadow-[0_0_25px_rgba(251,146,60,0.3)] text-center transition-all">
+      <div id="hospitalBannerText" class="font-friendly text-base sm:text-xl text-orange-100 leading-snug">
+        반짝이는 손가락 뼈를 살펴봐요! 밴드를 붙여줄까요?
+      </div>
+    </div>
+
+    <!-- Right Teacher Settings Button (Subtle so kids don't tap accidentally) -->
+    <button id="btnOpenSettings" aria-label="교사 설정" class="pointer-events-auto kid-btn flex h-11 w-11 sm:h-12 sm:w-12 items-center justify-center rounded-2xl bg-slate-900/70 border border-slate-600/50 text-slate-300 hover:text-sky-300 hover:border-sky-400/50 backdrop-blur-md shadow-lg">
+      <svg class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+        <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+      </svg>
+    </button>
+  </div>
+
+  <!-- ==================== 3. EMPTY HAND GUIDE OVERLAY ==================== -->
+  <div id="emptyGuide" class="fixed inset-0 z-10 flex flex-col items-center justify-center pointer-events-none hidden px-4">
+    <div class="animate-float-pulse flex flex-col items-center">
+      <!-- Dashed Hand Outline SVG -->
+      <svg class="w-44 h-44 sm:w-56 sm:h-56 text-sky-300/65 drop-shadow-[0_0_15px_rgba(56,189,248,0.45)]" viewBox="0 0 120 120" fill="none" stroke="currentColor" stroke-width="2.5" stroke-dasharray="5 5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M40 66V30a5.5 5.5 0 0 1 11 0v28" />
+        <path d="M51 58V22a5.5 5.5 0 0 1 11 0v36" />
+        <path d="M62 58V27a5.5 5.5 0 0 1 11 0v34" />
+        <path d="M73 61V39a5.5 5.5 0 0 1 11 0v33c0 17-10.5 30-28 30h-4c-14 0-23-8.5-29-20.5l-7.5-16a5.5 5.5 0 0 1 9.8-5l8.2 10.5" />
+      </svg>
+      <div class="mt-4 rounded-2xl bg-slate-950/75 border border-sky-400/35 px-5 py-2.5 backdrop-blur-md">
+        <p class="font-friendly text-xl sm:text-2xl text-sky-200 tracking-wide text-center">
+          검은 판 위에 손을 올려보세요
+        </p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 4. BOTTOM CONTROLS (KID-FRIENDLY TOUCH BUTTONS) ==================== -->
+  <div id="bottomControls" class="fixed bottom-0 left-0 right-0 z-20 p-3 sm:p-5 flex flex-col items-center gap-3 pointer-events-none hidden">
+    <!-- Hospital Mode Action Row (shown only in Hospital Mode when not frozen) -->
+    <div id="hospitalActions" class="hidden pointer-events-auto flex flex-wrap items-center justify-center gap-2.5">
+      <button id="btnHeal" class="kid-btn px-5 py-3 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-400 text-slate-950 font-friendly text-lg sm:text-xl shadow-[0_6px_20px_rgba(16,185,129,0.4)] flex items-center gap-2">
+        <span>🩹</span> 치료 완료!
+      </button>
+      <button id="btnNextSpot" class="kid-btn px-5 py-3 rounded-2xl bg-slate-800/90 border border-orange-400/50 text-orange-200 font-friendly text-lg sm:text-xl shadow-lg flex items-center gap-2">
+        <span>🔍</span> 다른 곳 살펴보기
+      </button>
+    </div>
+
+    <!-- Main Mode Bar (Live Mode) -->
+    <div id="liveModeBar" class="pointer-events-auto flex items-center justify-center gap-2.5 sm:gap-4 rounded-3xl bg-slate-900/80 border border-sky-400/30 p-2 sm:p-2.5 backdrop-blur-md shadow-[0_8px_30px_rgba(0,0,0,0.5)]">
+      <!-- Observe Mode -->
+      <button id="btnModeObserve" class="kid-btn flex items-center gap-2 px-4 sm:px-6 py-3 sm:py-3.5 rounded-2xl bg-sky-500 text-slate-950 font-friendly text-base sm:text-xl shadow-md">
+        <span class="text-xl sm:text-2xl">🦴</span>
+        <span>관찰하기</span>
+      </button>
+
+      <!-- Capture X-Ray Photo -->
+      <button id="btnCapture" class="kid-btn flex items-center gap-2 px-5 sm:px-7 py-3 sm:py-3.5 rounded-2xl bg-gradient-to-b from-white to-sky-100 text-slate-950 font-friendly text-base sm:text-xl shadow-[0_0_20px_rgba(186,230,253,0.55)] border-2 border-sky-300">
+        <span class="text-xl sm:text-2xl">📸</span>
+        <span>엑스레이 촬영</span>
+      </button>
+
+      <!-- Hospital Mode -->
+      <button id="btnModeHospital" class="kid-btn flex items-center gap-2 px-4 sm:px-6 py-3 sm:py-3.5 rounded-2xl bg-slate-800 text-sky-100 border border-sky-400/30 font-friendly text-base sm:text-xl">
+        <span class="text-xl sm:text-2xl">🏥</span>
+        <span>병원 놀이</span>
+      </button>
+    </div>
+
+    <!-- Frozen / Captured Photo Bar -->
+    <div id="frozenModeBar" class="hidden pointer-events-auto flex items-center justify-center gap-3 sm:gap-4 rounded-3xl bg-slate-900/90 border border-sky-300/50 p-2.5 sm:p-3 backdrop-blur-md shadow-[0_8px_30px_rgba(0,0,0,0.6)]">
+      <div class="hidden sm:flex items-center gap-2 px-3 text-sky-200 font-friendly text-lg">
+        <span>✨</span> 촬영 완료! 뼈 마디를 세어볼까요?
+      </div>
+      <button id="btnRetake" class="kid-btn flex items-center gap-2 px-5 sm:px-6 py-3 rounded-2xl bg-sky-500 text-slate-950 font-friendly text-lg sm:text-xl shadow-md">
+        <span>🔄</span> 다시 찍기
+      </button>
+      <button id="btnSaveImage" class="kid-btn flex items-center gap-2 px-5 sm:px-6 py-3 rounded-2xl bg-emerald-500 text-slate-950 font-friendly text-lg sm:text-xl shadow-md">
+        <span>💾</span> 이미지 저장
+      </button>
+    </div>
+  </div>
+
+  <!-- ==================== 5. TEACHER SETTINGS DRAWER ==================== -->
+  <div id="settingsModal" class="fixed inset-0 z-50 hidden items-center justify-end bg-black/55 backdrop-blur-sm">
+    <div class="h-full w-full max-w-sm bg-slate-900 border-l border-sky-400/30 p-5 sm:p-6 overflow-y-auto shadow-2xl flex flex-col justify-between">
+      <div>
+        <!-- Header -->
+        <div class="flex items-center justify-between pb-4 border-b border-slate-700/70">
+          <div>
+            <h2 class="font-friendly text-2xl text-sky-200">교사 설정</h2>
+            <p class="text-xs text-slate-400 mt-0.5">태블릿 거치대 및 교실 환경 맞춤</p>
+          </div>
+          <button id="btnCloseSettings" class="kid-btn h-10 w-10 rounded-xl bg-slate-800 text-slate-300 hover:text-white flex items-center justify-center">
+            <svg class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="mt-5 space-y-5">
+          <!-- Camera Facing -->
+          <div>
+            <label class="block text-sm font-bold text-sky-200 mb-2">카메라 선택</label>
+            <div class="grid grid-cols-2 gap-2">
+              <button id="btnCamBack" class="py-2.5 px-3 rounded-xl text-sm font-bold border transition-all bg-sky-500/25 border-sky-400 text-sky-100">
+                후면 카메라 (기본)
+              </button>
+              <button id="btnCamFront" class="py-2.5 px-3 rounded-xl text-sm font-bold border transition-all bg-slate-800 border-slate-700 text-slate-300">
+                전면 카메라
+              </button>
+            </div>
+          </div>
+
+          <!-- Background Style -->
+          <div>
+            <label class="block text-sm font-bold text-sky-200 mb-2">배경 스타일</label>
+            <div class="grid grid-cols-2 gap-2">
+              <button id="btnBgXray" class="py-2.5 px-3 rounded-xl text-sm font-bold border transition-all bg-sky-500/25 border-sky-400 text-sky-100">
+                엑스레이 필름
+              </button>
+              <button id="btnBgReal" class="py-2.5 px-3 rounded-xl text-sm font-bold border transition-all bg-slate-800 border-slate-700 text-slate-300">
+                실사 배경 (위치용)
+              </button>
+            </div>
+          </div>
+
+          <!-- Background Darkness Slider -->
+          <div>
+            <div class="flex items-center justify-between mb-2">
+              <label for="darknessSlider" class="text-sm font-bold text-sky-200">배경 어둡기 (빛 반사 줄이기)</label>
+              <span id="darknessValue" class="text-xs font-bold text-sky-300 bg-sky-500/15 px-2 py-0.5 rounded-md">65%</span>
+            </div>
+            <input id="darknessSlider" type="range" min="0" max="92" value="65" class="w-full" />
+            <p class="text-[11px] text-slate-400 mt-1">형광등 빛이 검은 판에 반사되면 어둡기를 높여주세요.</p>
+          </div>
+
+          <!-- Toggle Options -->
+          <div class="space-y-3.5 pt-2 border-t border-slate-800">
+            <!-- Mirror -->
+            <div class="flex items-center justify-between">
+              <div>
+                <div class="text-sm font-bold text-slate-100">화면 좌우 반전 (거울)</div>
+                <div class="text-xs text-slate-400">전면 카메라 사용 시 켜면 자연스러워요</div>
+              </div>
+              <div id="toggleMirror" class="toggle-track" role="switch" aria-checked="false">
+                <div class="toggle-thumb"></div>
+              </div>
+            </div>
+
+            <!-- Rotate 180 -->
+            <div class="flex items-center justify-between">
+              <div>
+                <div class="text-sm font-bold text-slate-100">화면 180° 회전</div>
+                <div class="text-xs text-slate-400">거치대 방향에 맞춰 상하를 뒤집어요</div>
+              </div>
+              <div id="toggleRotate" class="toggle-track" role="switch" aria-checked="false">
+                <div class="toggle-thumb"></div>
+              </div>
+            </div>
+
+            <!-- Sound Effects -->
+            <div class="flex items-center justify-between">
+              <div>
+                <div class="text-sm font-bold text-slate-100">효과음 켜기</div>
+                <div class="text-xs text-slate-400">스캔음, 셔터음, 치료 완료 멜로디</div>
+              </div>
+              <div id="toggleSound" class="toggle-track active" role="switch" aria-checked="true">
+                <div class="toggle-thumb"></div>
+              </div>
+            </div>
+
+            <!-- Demo Hand Mode -->
+            <div class="flex items-center justify-between pt-2 border-t border-slate-800">
+              <div>
+                <div class="text-sm font-bold text-amber-200">데모 손 보기</div>
+                <div class="text-xs text-slate-400">카메라 없이 가상 손으로 시연/테스트</div>
+              </div>
+              <div id="toggleDemo" class="toggle-track" role="switch" aria-checked="false">
+                <div class="toggle-thumb"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Footer Tip -->
+      <div class="mt-6 pt-4 border-t border-slate-800 text-xs text-slate-400 leading-relaxed">
+        💡 <strong class="text-sky-300">교실 팁:</strong> 무광 검은 도화지나 검은 펠트지를 바닥에 깔아두면 손뼈 인식이 훨씬 또렷해집니다.
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 6. TOAST MESSAGE BOX (NO alert()) ==================== -->
+  <div id="toastBox" class="fixed top-20 left-1/2 -translate-x-1/2 z-50 hidden rounded-2xl bg-slate-900/95 border border-sky-400/50 px-5 py-3 text-sm sm:text-base font-bold text-sky-100 shadow-2xl backdrop-blur-md text-center max-w-xs sm:max-w-md">
+  </div>
+
+  <script>
+    /**
+     * =========================================================================
+     * 어린이 엑스레이 놀이 (WebAR) - Main Application Script
+     * =========================================================================
+     */
+
+    // --- DOM Elements ---
+    const video = document.getElementById('cameraVideo');
+    const canvas = document.getElementById('xrayCanvas');
+    const ctx = canvas.getContext('2d');
+
+    const startOverlay = document.getElementById('startOverlay');
+    const topHud = document.getElementById('topHud');
+    const bottomControls = document.getElementById('bottomControls');
+    const emptyGuide = document.getElementById('emptyGuide');
+    const flashOverlay = document.getElementById('flashOverlay');
+    const toastBox = document.getElementById('toastBox');
+
+    const statusDot = document.getElementById('statusDot');
+    const statusLabel = document.getElementById('statusLabel');
+    const demoBadge = document.getElementById('demoBadge');
+    const hospitalBanner = document.getElementById('hospitalBanner');
+    const hospitalBannerText = document.getElementById('hospitalBannerText');
+    const hospitalActions = document.getElementById('hospitalActions');
+
+    const liveModeBar = document.getElementById('liveModeBar');
+    const frozenModeBar = document.getElementById('frozenModeBar');
+
+    const btnStartCamera = document.getElementById('btnStartCamera');
+    const btnStartDemo = document.getElementById('btnStartDemo');
+    const btnModeObserve = document.getElementById('btnModeObserve');
+    const btnCapture = document.getElementById('btnCapture');
+    const btnModeHospital = document.getElementById('btnModeHospital');
+    const btnRetake = document.getElementById('btnRetake');
+    const btnSaveImage = document.getElementById('btnSaveImage');
+    const btnHeal = document.getElementById('btnHeal');
+    const btnNextSpot = document.getElementById('btnNextSpot');
+
+    // Settings Elements
+    const settingsModal = document.getElementById('settingsModal');
+    const btnOpenSettings = document.getElementById('btnOpenSettings');
+    const btnCloseSettings = document.getElementById('btnCloseSettings');
+    const btnCamBack = document.getElementById('btnCamBack');
+    const btnCamFront = document.getElementById('btnCamFront');
+    const btnBgXray = document.getElementById('btnBgXray');
+    const btnBgReal = document.getElementById('btnBgReal');
+    const darknessSlider = document.getElementById('darknessSlider');
+    const darknessValue = document.getElementById('darknessValue');
+    const toggleMirror = document.getElementById('toggleMirror');
+    const toggleRotate = document.getElementById('toggleRotate');
+    const toggleSound = document.getElementById('toggleSound');
+    const toggleDemo = document.getElementById('toggleDemo');
+
+    // --- Application State ---
+    const state = {
+      started: false,
+      mode: 'observe', // 'observe' | 'hospital'
+      isFrozen: false,
+      frozenImageDataUrl: null,
+      demoMode: false,
+
+      // Teacher Settings
+      facingMode: 'environment', // 'environment' (back) | 'user' (front)
+      bgStyle: 'xray', // 'xray' | 'real'
+      bgDarkness: 0.65,
+      isMirrored: false,
+      isRotated180: false,
+      soundEnabled: true,
+
+      // MediaPipe & Camera
+      stream: null,
+      handsInstance: null,
+      isProcessingFrame: false,
+      latestLandmarks: [], // Array of hands (each 21 landmarks)
+
+      // Animations
+      handDetectedPrev: false,
+      boneFadeAlpha: 0,
+      scanLaserY: -1, // 0..1 when scanning, -1 when idle
+      scanLaserActive: false,
+
+      // Hospital Play State
+      targetSpot: null, // { handIdx, a, b, label }
+      healSparkles: [], // [{ x, y, vx, vy, life, size, color }]
+      isHealedRecently: false,
+    };
+
+    // --- Web Audio API Synthesizer (No external audio files) ---
+    let audioCtx = null;
+
+    function initAudio() {
+      try {
+        if (!audioCtx) {
+          const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+          if (AudioContextClass) {
+            audioCtx = new AudioContextClass();
+          }
+        }
+        if (audioCtx && audioCtx.state === 'suspended') {
+          audioCtx.resume();
+        }
+      } catch (e) {
+        console.warn('Audio init failed:', e);
+      }
+    }
+
+    function playScanSound() {
+      if (!state.soundEnabled || !audioCtx) return;
+      try {
+        const now = audioCtx.currentTime;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(320, now);
+        osc.frequency.exponentialRampToValueAtTime(680, now + 0.35);
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.linearRampToValueAtTime(0.08, now + 0.08);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now);
+        osc.stop(now + 0.42);
+      } catch (e) {}
+    }
+
+    function playShutterSound() {
+      if (!state.soundEnabled || !audioCtx) return;
+      try {
+        const now = audioCtx.currentTime;
+        // Soft mechanical click + chime
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(900, now);
+        osc.frequency.exponentialRampToValueAtTime(180, now + 0.09);
+        gain.gain.setValueAtTime(0.18, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now);
+        osc.stop(now + 0.11);
+
+        // Confirmation beep
+        const osc2 = audioCtx.createOscillator();
+        const gain2 = audioCtx.createGain();
+        osc2.type = 'sine';
+        osc2.frequency.setValueAtTime(1046.5, now + 0.1);
+        gain2.gain.setValueAtTime(0.08, now + 0.1);
+        gain2.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+        osc2.connect(gain2);
+        gain2.connect(audioCtx.destination);
+        osc2.start(now + 0.1);
+        osc2.stop(now + 0.3);
+      } catch (e) {}
+    }
+
+    function playHealMelody() {
+      if (!state.soundEnabled || !audioCtx) return;
+      try {
+        const notes = [523.25, 659.25, 783.99, 1046.5]; // C5 E5 G5 C6
+        const now = audioCtx.currentTime;
+        notes.forEach((freq, idx) => {
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = 'sine';
+          const t = now + idx * 0.09;
+          osc.frequency.setValueAtTime(freq, t);
+          gain.gain.setValueAtTime(0.001, t);
+          gain.gain.linearRampToValueAtTime(0.12, t + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          osc.start(t);
+          osc.stop(t + 0.27);
+        });
+      } catch (e) {}
+    }
+
+    // --- Toast Helper ---
+    let toastTimer = null;
+    function showToast(msg, duration = 2600) {
+      toastBox.textContent = msg;
+      toastBox.classList.remove('hidden');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        toastBox.classList.add('hidden');
+      }, duration);
+    }
+
+    // --- Canvas Resize ---
+    function resizeCanvas() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      canvas.width = Math.floor(w * dpr);
+      canvas.height = Math.floor(h * dpr);
+      canvas.style.width = w + 'px';
+      canvas.style.height = h + 'px';
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    window.addEventListener('resize', resizeCanvas);
+    resizeCanvas();
+
+    // --- MediaPipe Hands Initialization ---
+    function initMediaPipeHands() {
+      if (state.handsInstance) return;
+      if (typeof Hands === 'undefined') {
+        showToast('손 인식 라이브러리를 불러오지 못했어요. 데모 모드로 전환합니다.');
+        enableDemoMode(true);
+        return;
+      }
+      const hands = new Hands({
+        locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`,
+      });
+      hands.setOptions({
+        maxNumHands: 2,
+        modelComplexity: 1,
+        minDetectionConfidence: 0.55,
+        minTrackingConfidence: 0.55,
+      });
+      hands.onResults((results) => {
+        if (!state.demoMode && !state.isFrozen) {
+          state.latestLandmarks = results.multiHandLandmarks || [];
+        }
+      });
+      state.handsInstance = hands;
+    }
+
+    // --- Camera Management ---
+    async function startCamera() {
+      stopCamera();
+      try {
+        const constraints = {
+          audio: false,
+          video: {
+            facingMode: { ideal: state.facingMode },
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+          },
+        };
+        const stream = await navigator.mediaDevices.getUserMedia(constraints);
+        state.stream = stream;
+        video.srcObject = stream;
+        await video.play();
+        return true;
+      } catch (err) {
+        console.error('Camera access error:', err);
+        showToast('카메라를 켤 수 없어 데모 손 보기로 전환했어요.', 3500);
+        enableDemoMode(true);
+        return false;
+      }
+    }
+
+    function stopCamera() {
+      if (state.stream) {
+        state.stream.getTracks().forEach((track) => track.stop());
+        state.stream = null;
+      }
+      video.srcObject = null;
+    }
+
+    // --- Demo Hand Generator (Animated 21 Landmarks) ---
+    function generateDemoHandLandmarks(timeSec) {
+      // Center of screen, slight gentle breathing & finger wiggle
+      const cx = 0.5 + Math.sin(timeSec * 0.7) * 0.015;
+      const cy = 0.66 + Math.cos(timeSec * 0.9) * 0.01;
+      const scale = 0.34;
+
+      // Helper to build finger chain
+      function finger(baseX, baseY, angleRad, lengths, wigglePhase, wiggleAmp) {
+        const pts = [];
+        let x = cx + baseX * scale;
+        let y = cy + baseY * scale;
+        const w = Math.sin(timeSec * 2.2 + wigglePhase) * wiggleAmp;
+        let curAngle = angleRad + w * 0.35;
+        pts.push({ x, y, z: 0 });
+        for (let i = 0; i < lengths.length; i++) {
+          curAngle += w * (0.25 + i * 0.15);
+          x += Math.cos(curAngle) * lengths[i] * scale;
+          y += Math.sin(curAngle) * lengths[i] * scale;
+          pts.push({ x, y, z: 0 });
+        }
+        return pts;
+      }
+
+      // 0: Wrist
+      const wrist = { x: cx, y: cy + 0.36 * scale, z: 0 };
+
+      // Thumb (1,2,3,4)
+      const thumb = finger(-0.22, 0.2, -Math.PI * 0.78, [0.18, 0.17, 0.14], 0.2, 0.14);
+      // Index (5,6,7,8)
+      const index = finger(-0.18, -0.08, -Math.PI * 0.57, [0.22, 0.16, 0.13], 0.9, 0.11);
+      // Middle (9,10,11,12)
+      const middle = finger(-0.02, -0.12, -Math.PI * 0.50, [0.25, 0.18, 0.14], 1.6, 0.09);
+      // Ring (13,14,15,16)
+      const ring = finger(0.14, -0.07, -Math.PI * 0.43, [0.22, 0.16, 0.13], 2.3, 0.11);
+      // Pinky (17,18,19,20)
+      const pinky = finger(0.28, 0.03, -Math.PI * 0.35, [0.17, 0.13, 0.11], 3.0, 0.14);
+
+      return [
+        [
+          wrist,
+          ...thumb,
+          ...index,
+          ...middle,
+          ...ring,
+          ...pinky,
+        ],
+      ];
+    }
+
+    // --- Hospital Mode Spot Picker ---
+    const HOSPITAL_SPOTS = [
+      { a: 2, b: 3, label: '엄지손가락 뼈' },
+      { a: 5, b: 6, label: '검지손가락 뼈' },
+      { a: 6, b: 7, label: '검지손가락 마디' },
+      { a: 9, b: 10, label: '가운뎃손가락 뼈' },
+      { a: 10, b: 11, label: '가운뎃손가락 마디' },
+      { a: 13, b: 14, label: '약지손가락 뼈' },
+      { a: 17, b: 18, label: '새끼손가락 뼈' },
+    ];
+
+    function pickNewHospitalSpot() {
+      const prev = state.targetSpot;
+      let next = HOSPITAL_SPOTS[Math.floor(Math.random() * HOSPITAL_SPOTS.length)];
+      if (prev && next.a === prev.a && next.b === prev.b) {
+        next = HOSPITAL_SPOTS[(HOSPITAL_SPOTS.indexOf(next) + 1) % HOSPITAL_SPOTS.length];
+      }
+      state.targetSpot = { ...next, handIdx: 0 };
+      state.isHealedRecently = false;
+      hospitalBannerText.textContent = `반짝이는 ${next.label}를 살펴봐요! 밴드를 붙여줄까요?`;
+      hospitalBanner.classList.remove('bg-emerald-500/25', 'border-emerald-400/60');
+      hospitalBanner.classList.add('bg-orange-500/20', 'border-orange-400/50');
+    }
+
+    function spawnHealSparkles(x, y) {
+      const colors = ['#34d399', '#6ee7b7', '#a7f3d0', '#fde047', '#ffffff'];
+      for (let i = 0; i < 28; i++) {
+        const angle = (Math.PI * 2 * i) / 28 + (Math.random() - 0.5) * 0.3;
+        const speed = 2.2 + Math.random() * 4.5;
+        state.healSparkles.push({
+          x,
+          y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          life: 1.0,
+          size: 3 + Math.random() * 5,
+          color: colors[Math.floor(Math.random() * colors.length)],
+        });
+      }
+    }
+
+    // --- Anatomical X-Ray Bone Drawing Helpers ---
+
+    /**
+     * Draws a single anatomical bone segment (bulbous epiphyses + slender diaphysis + inner marrow highlight)
+     */
+    function drawAnatomicalBone(p1, p2, thickness, alpha, isDistal = false) {
+      const dx = p2.x - p1.x;
+      const dy = p2.y - p1.y;
+      const len = Math.hypot(dx, dy);
+      if (len < 4) return;
+
+      // Leave a small joint gap so kids can clearly count each finger phalanx
+      const gapStart = Math.min(len * 0.11, thickness * 0.55);
+      const gapEnd = isDistal ? Math.min(len * 0.04, 2) : Math.min(len * 0.11, thickness * 0.55);
+      const effectiveLen = len - gapStart - gapEnd;
+      if (effectiveLen < 3) return;
+
+      const angle = Math.atan2(dy, dx);
+      const startX = p1.x + Math.cos(angle) * gapStart;
+      const startY = p1.y + Math.sin(angle) * gapStart;
+
+      const shaftHalf = thickness * 0.34;
+      const head1Half = thickness * 0.62;
+      const head2Half = isDistal ? thickness * 0.48 : thickness * 0.58;
+
+      ctx.save();
+      ctx.translate(startX, startY);
+      ctx.rotate(angle);
+      ctx.globalAlpha = alpha;
+
+      // Outer X-ray Glow
+      ctx.shadowColor = 'rgba(56, 189, 248, 0.9)';
+      ctx.shadowBlur = Math.max(8, thickness * 0.9);
+
+      // Bone Silhouette Path
+      ctx.beginPath();
+      ctx.moveTo(0, -head1Half * 0.6);
+      // Proximal head (left)
+      ctx.bezierCurveTo(
+        -head1Half * 0.55, -head1Half,
+        head1Half * 0.55, -head1Half * 1.05,
+        effectiveLen * 0.24, -shaftHalf
+      );
+      // Upper shaft to distal head (right)
+      ctx.lineTo(effectiveLen * 0.76, -shaftHalf * (isDistal ? 0.85 : 1));
+      if (isDistal) {
+        // Rounded fingertip bone (distal phalanx)
+        ctx.quadraticCurveTo(effectiveLen + head2Half * 0.65, 0, effectiveLen * 0.76, shaftHalf * 0.85);
+      } else {
+        ctx.bezierCurveTo(
+          effectiveLen - head2Half * 0.55, -head2Half * 1.05,
+          effectiveLen + head2Half * 0.55, -head2Half,
+          effectiveLen, -head2Half * 0.55
+        );
+        ctx.quadraticCurveTo(effectiveLen + head2Half * 0.35, 0, effectiveLen, head2Half * 0.55);
+        ctx.bezierCurveTo(
+          effectiveLen + head2Half * 0.55, head2Half,
+          effectiveLen - head2Half * 0.55, head2Half * 1.05,
+          effectiveLen * 0.76, shaftHalf
+        );
+      }
+      // Lower shaft back to proximal head
+      ctx.lineTo(effectiveLen * 0.24, shaftHalf);
+      ctx.bezierCurveTo(
+        head1Half * 0.55, head1Half * 1.05,
+        -head1Half * 0.55, head1Half,
+        0, head1Half * 0.6
+      );
+      ctx.quadraticCurveTo(-head1Half * 0.35, 0, 0, -head1Half * 0.6);
+      ctx.closePath();
+
+      // Bone Fill (Translucent cyan-white X-ray gradient)
+      const grad = ctx.createLinearGradient(0, -head1Half, 0, head1Half);
+      grad.addColorStop(0, 'rgba(224, 242, 254, 0.92)');
+      grad.addColorStop(0.5, 'rgba(186, 230, 253, 0.58)');
+      grad.addColorStop(1, 'rgba(224, 242, 254, 0.92)');
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      // Crisp Cortical Bone Rim
+      ctx.lineWidth = Math.max(1.2, thickness * 0.11);
+      ctx.strokeStyle = 'rgba(240, 249, 255, 0.95)';
+      ctx.stroke();
+
+      // Subtle Inner Marrow / Medullary Canal Line
+      ctx.shadowBlur = 0;
+      ctx.beginPath();
+      ctx.moveTo(effectiveLen * 0.22, 0);
+      ctx.lineTo(effectiveLen * 0.78, 0);
+      ctx.strokeStyle = 'rgba(12, 74, 110, 0.35)';
+      ctx.lineWidth = Math.max(1, shaftHalf * 0.55);
+      ctx.lineCap = 'round';
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
+    /**
+     * Draws clustered carpal bones (손목뼈) around landmark 0
+     */
+    function drawCarpalBones(pts, baseThickness, alpha) {
+      const wrist = pts[0];
+      const midBase = pts[9];
+      const angle = Math.atan2(midBase.y - wrist.y, midBase.x - wrist.x);
+      const palmLen = Math.hypot(midBase.x - wrist.x, midBase.y - wrist.y);
+      const r = Math.max(5, palmLen * 0.085);
+
+      // 6 small rounded carpal pebbles in two rows
+      const offsets = [
+        { fwd: 0.08, side: -0.22, rx: 1.05, ry: 0.85 },
+        { fwd: 0.12, side: -0.07, rx: 1.15, ry: 0.95 },
+        { fwd: 0.12, side: 0.09, rx: 1.1, ry: 0.9 },
+        { fwd: 0.07, side: 0.24, rx: 0.95, ry: 0.85 },
+        { fwd: -0.03, side: -0.13, rx: 1.1, ry: 0.8 },
+        { fwd: -0.03, side: 0.11, rx: 1.1, ry: 0.8 },
+      ];
+
+      ctx.save();
+      ctx.translate(wrist.x, wrist.y);
+      ctx.rotate(angle);
+      ctx.globalAlpha = alpha;
+      ctx.shadowColor = 'rgba(56, 189, 248, 0.85)';
+      ctx.shadowBlur = 10;
+
+      offsets.forEach((o) => {
+        const cx = palmLen * o.fwd;
+        const cy = palmLen * o.side;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, r * o.rx, r * o.ry, 0, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(204, 238, 255, 0.72)';
+        ctx.fill();
+        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = 'rgba(240, 249, 255, 0.92)';
+        ctx.stroke();
+      });
+
+      // Subtle forearm radius & ulna hints extending slightly below wrist
+      const armLen = palmLen * 0.35;
+      drawAnatomicalBone(
+        { x: -armLen, y: -palmLen * 0.11 },
+        { x: -palmLen * 0.07, y: -palmLen * 0.11 },
+        baseThickness * 1.05,
+        alpha * 0.65,
+        false
+      );
+      drawAnatomicalBone(
+        { x: -armLen, y: palmLen * 0.11 },
+        { x: -palmLen * 0.07, y: palmLen * 0.11 },
+        baseThickness * 0.95,
+        alpha * 0.65,
+        false
+      );
+
+      ctx.restore();
+    }
+
+    /**
+     * Draws a full X-Ray hand skeleton for 21 landmarks
+     */
+    function drawXRayHand(pts, alpha, handIdx, timeSec) {
+      const palmLen = Math.hypot(pts[9].x - pts[0].x, pts[9].y - pts[0].y);
+      const baseT = Math.max(7, Math.min(22, palmLen * 0.115));
+
+      // 1. Soft ghostly hand silhouette aura (makes it look like a real X-ray film)
+      ctx.save();
+      ctx.globalAlpha = alpha * 0.14;
+      ctx.fillStyle = '#38bdf8';
+      ctx.shadowColor = '#0ea5e9';
+      ctx.shadowBlur = 24;
+      const palmPoly = [0, 1, 2, 5, 9, 13, 17];
+      ctx.beginPath();
+      palmPoly.forEach((idx, i) => {
+        if (i === 0) ctx.moveTo(pts[idx].x, pts[idx].y);
+        else ctx.lineTo(pts[idx].x, pts[idx].y);
+      });
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      // 2. Carpal bones (손목뼈)
+      drawCarpalBones(pts, baseT, alpha);
+
+      // 3. Metacarpals (손바닥뼈: wrist/carpal area to finger bases)
+      const wrist = pts[0];
+      const metacarpalTargets = [
+        { idx: 1, t: baseT * 0.92 },
+        { idx: 5, t: baseT * 0.88 },
+        { idx: 9, t: baseT * 0.88 },
+        { idx: 13, t: baseT * 0.84 },
+        { idx: 17, t: baseT * 0.80 },
+      ];
+      metacarpalTargets.forEach(({ idx, t }) => {
+        // Start slightly forward from wrist center so it connects nicely to carpals
+        const start = {
+          x: wrist.x + (pts[idx].x - wrist.x) * 0.16,
+          y: wrist.y + (pts[idx].y - wrist.y) * 0.16,
+        };
+        drawAnatomicalBone(start, pts[idx], t, alpha, false);
+      });
+
+      // 4. Phalanges (손가락 마디뼈)
+      const fingerChains = [
+        [1, 2, 3, 4],     // Thumb
+        [5, 6, 7, 8],     // Index
+        [9, 10, 11, 12],  // Middle
+        [13, 14, 15, 16], // Ring
+        [17, 18, 19, 20], // Pinky
+      ];
+
+      fingerChains.forEach((chain, fIdx) => {
+        const scaleFactor = fIdx === 4 ? 0.82 : fIdx === 0 ? 0.95 : 1.0;
+        for (let i = 0; i < chain.length - 1; i++) {
+          const a = pts[chain[i]];
+          const b = pts[chain[i + 1]];
+          const isDistal = i === chain.length - 2;
+          const t = baseT * scaleFactor * (0.82 - i * 0.13);
+          drawAnatomicalBone(a, b, t, alpha, isDistal);
+        }
+      });
+
+      // 5. Hospital Mode Target Highlight
+      if (state.mode === 'hospital' && state.targetSpot && handIdx === 0 && !state.isHealedRecently) {
+        const pA = pts[state.targetSpot.a];
+        const pB = pts[state.targetSpot.b];
+        if (pA && pB) {
+          const mx = (pA.x + pB.x) * 0.5;
+          const my = (pA.y + pB.y) * 0.5;
+          const pulse = 0.5 + 0.5 * Math.sin(timeSec * 6.5);
+          const radius = baseT * (1.35 + pulse * 0.45);
+
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(mx, my, radius, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(251, 146, 60, ${0.22 + pulse * 0.22})`;
+          ctx.fill();
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = `rgba(249, 115, 22, ${0.75 + pulse * 0.25})`;
+          ctx.shadowColor = '#f97316';
+          ctx.shadowBlur = 18;
+          ctx.stroke();
+
+          // Inner ring
+          ctx.beginPath();
+          ctx.arc(mx, my, radius * 0.45, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(254, 215, 170, 0.85)';
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+    }
+
+    // --- Background Medical Grid ---
+    function drawXRayGrid(w, h) {
+      const step = 44;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.08)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let x = 0; x < w; x += step) {
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, h);
+      }
+      for (let y = 0; y < h; y += step) {
+        ctx.moveTo(0, y);
+        ctx.lineTo(w, y);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // --- Scan Laser Animation ---
+    function drawScanLaser(w, h) {
+      if (!state.scanLaserActive) return;
+      const y = state.scanLaserY * h;
+      ctx.save();
+      const grad = ctx.createLinearGradient(0, y - 45, 0, y + 6);
+      grad.addColorStop(0, 'rgba(56, 189, 248, 0)');
+      grad.addColorStop(0.85, 'rgba(56, 189, 248, 0.35)');
+      grad.addColorStop(1, 'rgba(186, 230, 253, 0.95)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, y - 45, w, 51);
+
+      ctx.shadowColor = '#38bdf8';
+      ctx.shadowBlur = 16;
+      ctx.strokeStyle = '#e0f2fe';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(w, y);
+      ctx.stroke();
+      ctx.restore();
+
+      state.scanLaserY += 0.032;
+      if (state.scanLaserY > 1.08) {
+        state.scanLaserActive = false;
+        state.scanLaserY = -1;
+      }
+    }
+
+    // --- Update & Draw Heal Sparkles ---
+    function updateAndDrawSparkles() {
+      if (state.healSparkles.length === 0) return;
+      ctx.save();
+      for (let i = state.healSparkles.length - 1; i >= 0; i--) {
+        const s = state.healSparkles[i];
+        s.x += s.vx;
+        s.y += s.vy;
+        s.vx *= 0.96;
+        s.vy *= 0.96;
+        s.life -= 0.025;
+        if (s.life <= 0) {
+          state.healSparkles.splice(i, 1);
+          continue;
+        }
+        ctx.globalAlpha = s.life;
+        ctx.fillStyle = s.color;
+        ctx.shadowColor = s.color;
+        ctx.shadowBlur = 10;
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.size * s.life, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // --- Main Animation & Render Loop ---
+    let lastTimestamp = 0;
+
+    async function renderLoop(timestamp) {
+      requestAnimationFrame(renderLoop);
+      if (!state.started) return;
+
+      const timeSec = timestamp * 0.001;
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+
+      // If frozen, keep the captured frame untouched
+      if (state.isFrozen) return;
+
+      // 1. Send video frame to MediaPipe Hands (when not in demo mode)
+      if (!state.demoMode && state.handsInstance && video.readyState >= 2 && !state.isProcessingFrame) {
+        state.isProcessingFrame = true;
+        try {
+          await state.handsInstance.send({ image: video });
+        } catch (e) {
+          // Ignore transient frame errors
+        } finally {
+          state.isProcessingFrame = false;
+        }
+      }
+
+      // 2. Get current landmarks (Demo or Live)
+      const handsList = state.demoMode ? generateDemoHandLandmarks(timeSec) : state.latestLandmarks;
+      const hasHand = handsList.length > 0;
+
+      // Trigger scan laser & sound when hand newly appears
+      if (hasHand && !state.handDetectedPrev) {
+        state.scanLaserActive = true;
+        state.scanLaserY = 0;
+        playScanSound();
+      }
+      state.handDetectedPrev = hasHand;
+
+      // Smooth fade-in for bones
+      if (hasHand) {
+        state.boneFadeAlpha = Math.min(1, state.boneFadeAlpha + 0.08);
+        emptyGuide.classList.add('hidden');
+      } else {
+        state.boneFadeAlpha = Math.max(0, state.boneFadeAlpha - 0.12);
+        emptyGuide.classList.remove('hidden');
+      }
+
+      // 3. Clear & Draw Base Background
+      ctx.clearRect(0, 0, w, h);
+      ctx.fillStyle = '#040b14';
+      ctx.fillRect(0, 0, w, h);
+
+      // Compute cover-fit rect for video & landmarks
+      let dx = 0, dy = 0, dw = w, dh = h;
+      if (!state.demoMode && video.videoWidth > 0 && video.videoHeight > 0) {
+        const videoRatio = video.videoWidth / video.videoHeight;
+        const canvasRatio = w / h;
+        if (videoRatio > canvasRatio) {
+          dh = h;
+          dw = h * videoRatio;
+          dx = (w - dw) / 2;
+          dy = 0;
+        } else {
+          dw = w;
+          dh = w / videoRatio;
+          dx = 0;
+          dy = (h - dh) / 2;
+        }
+      }
+
+      // 4. Apply Teacher Orientation Transforms (Mirror & 180° Rotate)
+      ctx.save();
+      ctx.translate(w / 2, h / 2);
+      if (state.isRotated180) ctx.rotate(Math.PI);
+      if (state.isMirrored) ctx.scale(-1, 1);
+      ctx.translate(-w / 2, -h / 2);
+
+      // Draw Camera Feed (when live)
+      if (!state.demoMode && video.readyState >= 2) {
+        ctx.save();
+        if (state.bgStyle === 'xray') {
+          ctx.filter = 'grayscale(100%) contrast(135%) brightness(65%)';
+        } else {
+          ctx.filter = 'none';
+        }
+        ctx.drawImage(video, dx, dy, dw, dh);
+        ctx.restore();
+
+        // Dark blue X-ray tint & darkness overlay to reduce classroom glare
+        if (state.bgStyle === 'xray') {
+          ctx.fillStyle = `rgba(3, 14, 28, ${state.bgDarkness})`;
+          ctx.fillRect(0, 0, w, h);
+        } else if (state.bgDarkness > 0.1) {
+          ctx.fillStyle = `rgba(0, 0, 0, ${state.bgDarkness * 0.45})`;
+          ctx.fillRect(0, 0, w, h);
+        }
+      } else {
+        // Demo mode dark X-ray board background
+        const bgGrad = ctx.createRadialGradient(w / 2, h / 2, 40, w / 2, h / 2, Math.max(w, h) * 0.7);
+        bgGrad.addColorStop(0, '#0a192f');
+        bgGrad.addColorStop(1, '#02060d');
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, w, h);
+      }
+
+      // Draw subtle X-ray grid
+      drawXRayGrid(w, h);
+
+      // 5. Draw Anatomical X-Ray Hands
+      if (hasHand && state.boneFadeAlpha > 0.01) {
+        handsList.forEach((landmarks, handIdx) => {
+          const mappedPts = landmarks.map((lm) => ({
+            x: dx + lm.x * dw,
+            y: dy + lm.y * dh,
+          }));
+          drawXRayHand(mappedPts, state.boneFadeAlpha, handIdx, timeSec);
+        });
+      }
+
+      // Draw heal sparkles in transformed space
+      updateAndDrawSparkles();
+
+      ctx.restore();
+
+      // 6. Draw Scan Laser (screen space, top-to-bottom)
+      drawScanLaser(w, h);
+    }
+
+    // --- Mode & UI Controls ---
+    function setPlayMode(mode) {
+      state.mode = mode;
+      if (mode === 'observe') {
+        btnModeObserve.className = 'kid-btn flex items-center gap-2 px-4 sm:px-6 py-3 sm:py-3.5 rounded-2xl bg-sky-500 text-slate-950 font-friendly text-base sm:text-xl shadow-md';
+        btnModeHospital.className = 'kid-btn flex items-center gap-2 px-4 sm:px-6 py-3 sm:py-3.5 rounded-2xl bg-slate-800 text-sky-100 border border-sky-400/30 font-friendly text-base sm:text-xl';
+        hospitalBanner.classList.add('hidden');
+        hospitalActions.classList.add('hidden');
+        statusLabel.textContent = 'X-RAY 관찰 중';
+        statusDot.className = 'h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse';
+      } else {
+        btnModeHospital.className = 'kid-btn flex items-center gap-2 px-4 sm:px-6 py-3 sm:py-3.5 rounded-2xl bg-orange-400 text-slate-950 font-friendly text-base sm:text-xl shadow-md';
+        btnModeObserve.className = 'kid-btn flex items-center gap-2 px-4 sm:px-6 py-3 sm:py-3.5 rounded-2xl bg-slate-800 text-sky-100 border border-sky-400/30 font-friendly text-base sm:text-xl';
+        hospitalBanner.classList.remove('hidden');
+        hospitalActions.classList.remove('hidden');
+        statusLabel.textContent = '병원 진료 중';
+        statusDot.className = 'h-2.5 w-2.5 rounded-full bg-orange-400 animate-pulse';
+        pickNewHospitalSpot();
+      }
+    }
+
+    function captureXRay() {
+      playShutterSound();
+      // White flash
+      flashOverlay.classList.add('flash-active');
+      setTimeout(() => flashOverlay.classList.remove('flash-active'), 60);
+
+      state.isFrozen = true;
+      try {
+        state.frozenImageDataUrl = canvas.toDataURL('image/png');
+      } catch (e) {
+        state.frozenImageDataUrl = null;
+      }
+
+      liveModeBar.classList.add('hidden');
+      hospitalActions.classList.add('hidden');
+      frozenModeBar.classList.remove('hidden');
+      statusLabel.textContent = '촬영 화면 고정됨';
+      statusDot.className = 'h-2.5 w-2.5 rounded-full bg-sky-300';
+    }
+
+    function unfreezeXRay() {
+      state.isFrozen = false;
+      state.frozenImageDataUrl = null;
+      frozenModeBar.classList.add('hidden');
+      liveModeBar.classList.remove('hidden');
+      if (state.mode === 'hospital') {
+        hospitalActions.classList.remove('hidden');
+        statusLabel.textContent = '병원 진료 중';
+        statusDot.className = 'h-2.5 w-2.5 rounded-full bg-orange-400 animate-pulse';
+      } else {
+        statusLabel.textContent = 'X-RAY 관찰 중';
+        statusDot.className = 'h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse';
+      }
+    }
+
+    function saveCapturedImage() {
+      try {
+        const dataUrl = state.frozenImageDataUrl || canvas.toDataURL('image/png');
+        const link = document.createElement('a');
+        const now = new Date();
+        const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}`;
+        link.download = `어린이_엑스레이_${stamp}.png`;
+        link.href = dataUrl;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        showToast('엑스레이 사진이 저장되었어요! 📸');
+      } catch (e) {
+        showToast('이미지 저장 중 문제가 발생했어요.');
+      }
+    }
+
+    function enableDemoMode(enable) {
+      state.demoMode = enable;
+      toggleDemo.classList.toggle('active', enable);
+      toggleDemo.setAttribute('aria-checked', String(enable));
+      if (enable) {
+        stopCamera();
+        demoBadge.classList.remove('hidden');
+        demoBadge.classList.add('flex');
+      } else {
+        demoBadge.classList.add('hidden');
+        demoBadge.classList.remove('flex');
+        if (state.started) {
+          initMediaPipeHands();
+          startCamera();
+        }
+      }
+    }
+
+    // --- Event Listeners ---
+    btnStartCamera.addEventListener('click', async () => {
+      initAudio();
+      startOverlay.classList.add('hidden');
+      topHud.classList.remove('hidden');
+      bottomControls.classList.remove('hidden');
+      state.started = true;
+      initMediaPipeHands();
+      await startCamera();
+    });
+
+    btnStartDemo.addEventListener('click', () => {
+      initAudio();
+      startOverlay.classList.add('hidden');
+      topHud.classList.remove('hidden');
+      bottomControls.classList.remove('hidden');
+      state.started = true;
+      enableDemoMode(true);
+    });
+
+    btnModeObserve.addEventListener('click', () => setPlayMode('observe'));
+    btnModeHospital.addEventListener('click', () => setPlayMode('hospital'));
+    btnCapture.addEventListener('click', captureXRay);
+    btnRetake.addEventListener('click', unfreezeXRay);
+    btnSaveImage.addEventListener('click', saveCapturedImage);
+
+    // Hospital Heal Button
+    btnHeal.addEventListener('click', () => {
+      if (state.mode !== 'hospital') return;
+      playHealMelody();
+      state.isHealedRecently = true;
+      hospitalBannerText.textContent = '치료 완료! 손뼈가 튼튼해졌어요! 🌟';
+      hospitalBanner.classList.remove('bg-orange-500/20', 'border-orange-400/50');
+      hospitalBanner.classList.add('bg-emerald-500/25', 'border-emerald-400/60');
+
+      // Spawn sparkles at target spot or screen center
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      let sx = w / 2;
+      let sy = h / 2;
+      const handsList = state.demoMode ? generateDemoHandLandmarks(performance.now() * 0.001) : state.latestLandmarks;
+      if (handsList.length > 0 && state.targetSpot) {
+        const lm = handsList[0];
+        const pA = lm[state.targetSpot.a];
+        const pB = lm[state.targetSpot.b];
+        if (pA && pB) {
+          sx = ((pA.x + pB.x) / 2) * w;
+          sy = ((pA.y + pB.y) / 2) * h;
+        }
+      }
+      spawnHealSparkles(sx, sy);
+    });
+
+    btnNextSpot.addEventListener('click', () => {
+      playScanSound();
+      pickNewHospitalSpot();
+    });
+
+    // Settings Modal
+    btnOpenSettings.addEventListener('click', () => {
+      settingsModal.classList.remove('hidden');
+      settingsModal.classList.add('flex');
+    });
+    btnCloseSettings.addEventListener('click', () => {
+      settingsModal.classList.add('hidden');
+      settingsModal.classList.remove('flex');
+    });
+    settingsModal.addEventListener('click', (e) => {
+      if (e.target === settingsModal) {
+        settingsModal.classList.add('hidden');
+        settingsModal.classList.remove('flex');
+      }
+    });
+
+    // Camera Facing Switch
+    btnCamBack.addEventListener('click', async () => {
+      state.facingMode = 'environment';
+      btnCamBack.className = 'py-2.5 px-3 rounded-xl text-sm font-bold border transition-all bg-sky-500/25 border-sky-400 text-sky-100';
+      btnCamFront.className = 'py-2.5 px-3 rounded-xl text-sm font-bold border transition-all bg-slate-800 border-slate-700 text-slate-300';
+      if (!state.demoMode && state.started) await startCamera();
+    });
+
+    btnCamFront.addEventListener('click', async () => {
+      state.facingMode = 'user';
+      btnCamFront.className = 'py-2.5 px-3 rounded-xl text-sm font-bold border transition-all bg-sky-500/25 border-sky-400 text-sky-100';
+      btnCamBack.className = 'py-2.5 px-3 rounded-xl text-sm font-bold border transition-all bg-slate-800 border-slate-700 text-slate-300';
+      if (!state.demoMode && state.started) await startCamera();
+    });
+
+    // Background Style Switch
+    btnBgXray.addEventListener('click', () => {
+      state.bgStyle = 'xray';
+      btnBgXray.className = 'py-2.5 px-3 rounded-xl text-sm font-bold border transition-all bg-sky-500/25 border-sky-400 text-sky-100';
+      btnBgReal.className = 'py-2.5 px-3 rounded-xl text-sm font-bold border transition-all bg-slate-800 border-slate-700 text-slate-300';
+    });
+
+    btnBgReal.addEventListener('click', () => {
+      state.bgStyle = 'real';
+      btnBgReal.className = 'py-2.5 px-3 rounded-xl text-sm font-bold border transition-all bg-sky-500/25 border-sky-400 text-sky-100';
+      btnBgXray.className = 'py-2.5 px-3 rounded-xl text-sm font-bold border transition-all bg-slate-800 border-slate-700 text-slate-300';
+    });
+
+    // Darkness Slider
+    darknessSlider.addEventListener('input', (e) => {
+      const val = Number(e.target.value);
+      state.bgDarkness = val / 100;
+      darknessValue.textContent = `${val}%`;
+    });
+
+    // Toggles
+    toggleMirror.addEventListener('click', () => {
+      state.isMirrored = !state.isMirrored;
+      toggleMirror.classList.toggle('active', state.isMirrored);
+      toggleMirror.setAttribute('aria-checked', String(state.isMirrored));
+    });
+
+    toggleRotate.addEventListener('click', () => {
+      state.isRotated180 = !state.isRotated180;
+      toggleRotate.classList.toggle('active', state.isRotated180);
+      toggleRotate.setAttribute('aria-checked', String(state.isRotated180));
+    });
+
+    toggleSound.addEventListener('click', () => {
+      state.soundEnabled = !state.soundEnabled;
+      toggleSound.classList.toggle('active', state.soundEnabled);
+      toggleSound.setAttribute('aria-checked', String(state.soundEnabled));
+    });
+
+    toggleDemo.addEventListener('click', () => {
+      enableDemoMode(!state.demoMode);
+    });
+
+    // Start the render loop on load
+    window.addEventListener('load', () => {
+      requestAnimationFrame(renderLoop);
+    });
+  </script>
+</body>
+</html>
